@@ -1,19 +1,23 @@
 package gg.q4.city;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -28,6 +32,7 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
@@ -38,11 +43,16 @@ public class MainActivity extends Activity {
     private static final String ORIGIN = "https://" + VIRTUAL_HOST;
     private static final String GAME_URL = ORIGIN + "/index.html";
     private static final int BG_COLOR = Color.parseColor("#0D1320");
+    private static final int REQ_IMPORT_CITY = 1001;
+    private static final int REQ_EXPORT_CITY = 1002;
 
     private FrameLayout rootLayout;
     private WebView webView;
     private OnBackInvokedCallback backInvokedCallback;
     private long lastBackPressMs = 0L;
+    private ValueCallback<Uri[]> fileUploadCallback;
+    private byte[] pendingExportBytes;
+    private String pendingExportName;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,8 +98,32 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setTextZoom(100);
         settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
+        settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
+
+        webView.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void exportCity(final String filename, final String base64Data) {
+                try {
+                    final byte[] data = Base64.decode(base64Data, Base64.DEFAULT);
+                    runOnUiThread(() -> {
+                        pendingExportBytes = data;
+                        pendingExportName = (filename == null || filename.isEmpty()) ? "city.q4city" : filename;
+                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType("application/octet-stream");
+                        intent.putExtra(Intent.EXTRA_TITLE, pendingExportName);
+                        try {
+                            startActivityForResult(intent, REQ_EXPORT_CITY);
+                        } catch (Exception e) {
+                            pendingExportBytes = null;
+                            Toast.makeText(MainActivity.this, "No file picker available", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        }, "Q4Android");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -147,6 +181,24 @@ public class MainActivity extends Activity {
                         request.deny();
                     }
                 });
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> filePathCallback, FileChooserParams fileChooserParams) {
+                if (fileUploadCallback != null) {
+                    fileUploadCallback.onReceiveValue(null);
+                }
+                fileUploadCallback = filePathCallback;
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                try {
+                    startActivityForResult(intent, REQ_IMPORT_CITY);
+                    return true;
+                } catch (Exception e) {
+                    fileUploadCallback = null;
+                    return false;
+                }
             }
         });
 
@@ -398,6 +450,35 @@ public class MainActivity extends Activity {
             webView.evaluateJavascript("window.q4&&window.q4.emit&&window.q4.emit('resume');", null);
         }
         applyImmersiveMode();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT_CITY) {
+            Uri[] results = null;
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                results = new Uri[] { data.getData() };
+            }
+            if (fileUploadCallback != null) {
+                fileUploadCallback.onReceiveValue(results);
+                fileUploadCallback = null;
+            }
+        } else if (requestCode == REQ_EXPORT_CITY) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && pendingExportBytes != null) {
+                try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
+                    if (os != null) {
+                        os.write(pendingExportBytes);
+                        os.flush();
+                        Toast.makeText(this, "Exported " + pendingExportName, Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(this, "Export failed", Toast.LENGTH_SHORT).show();
+                }
+            }
+            pendingExportBytes = null;
+            pendingExportName = null;
+        }
     }
 
     @Override
