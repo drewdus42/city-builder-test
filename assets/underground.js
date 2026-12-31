@@ -1,4 +1,4 @@
-// Q4 City — Underground Power Cable X-Ray View & Underground Bulldozer Layer Toggle
+// Q4 City — Underground Power Cable X-Ray View & Bulldozer Filter Modes
 (function () {
   'use strict';
 
@@ -11,6 +11,18 @@
     lastTool: ''
   };
 
+  const DOZE_MODES = [
+    { id: 'all',         label: 'All',             cls: 'm-all' },
+    { id: 'nature',      label: 'Nature',          cls: 'm-nat' },
+    { id: 'roads',       label: 'Roads',           cls: 'm-rd'  },
+    { id: 'zones',       label: 'Zones',           cls: 'm-zn'  },
+    { id: 'buildings',   label: 'Buildings',       cls: 'm-bld' },
+    { id: 'power',       label: 'Power',           cls: 'm-pwr' },
+    { id: 'rail',        label: 'Rail',            cls: 'm-rl'  },
+    { id: 'underground', label: 'Underground (U)', cls: 'm-ug'  }
+  ];
+
+  window.__Q4_DOZE_MODE = 'all';
   window.__Q4_UNDERGROUND_DOZE = false;
 
   function bridge() {
@@ -53,7 +65,6 @@
         const by = city.heightAt(bx, bz) - 0.14;
         const awx = ax - half, awz = az - half;
         const bwx = bx - half, bwz = bz - half;
-        // Top ribbon + both side walls so it reads as a solid 3D cable from any camera angle
         const aL = [awx - px, ay + 0.035, awz - pz];
         const aR = [awx + px, ay + 0.035, awz + pz];
         const bR = [bwx + px, by + 0.035, bwz + pz];
@@ -68,7 +79,6 @@
       }
     }
 
-    // Build smooth terrain-hugging underground conduits + junction hubs for every S.pline[i] === 2
     for (let z = 0; z < N; z++) {
       for (let x = 0; x < N; x++) {
         const idx = z * N + x;
@@ -80,13 +90,10 @@
         const wx = gx - half, wz = gz - half;
         const wy = city.heightAt(gx, gz) - 0.14;
 
-        // Junction hub node
         sn.cyl(wx, wy, wz, 0.095, 0.075, { c: col, seg: 10 });
 
-        // Connect East/South to neighboring underground or overhead power lines
         if (x + 1 < N && S.pline[idx + 1] > 0) addConduit(gx, gz, gx + 1, gz, col);
         if (z + 1 < N && S.pline[idx + N] > 0) addConduit(gx, gz, gx, gz + 1, col);
-        // Also connect West/North if adjacent tile is an overhead line (1)
         if (x > 0 && S.pline[idx - 1] === 1) addConduit(gx - 1, gz, gx, gz, col);
         if (z > 0 && S.pline[idx - N] === 1) addConduit(gx, gz - 1, gx, gz, col);
       }
@@ -110,10 +117,11 @@
     U.mesh = m;
   }
 
-  function setUndergroundDoze(on) {
-    const val = !!on;
-    if (window.__Q4_UNDERGROUND_DOZE === val) return;
-    window.__Q4_UNDERGROUND_DOZE = val;
+  function setDozeMode(mode) {
+    const valid = DOZE_MODES.some(m => m.id === mode) ? mode : 'all';
+    if (window.__Q4_DOZE_MODE === valid) return;
+    window.__Q4_DOZE_MODE = valid;
+    window.__Q4_UNDERGROUND_DOZE = (valid === 'underground');
     const b = bridge();
     if (b && b.game) {
       b.game.lastPreviewKey = '';
@@ -122,37 +130,45 @@
     updateToggleUI();
   }
 
+  window.__Q4_SET_DOZE_MODE = setDozeMode;
+
   function initUI() {
     if (U.uiReady) return;
     U.uiReady = true;
 
     const style = document.createElement('style');
     style.textContent = `
-      #q4-ug-bar{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:46;display:none;align-items:center;gap:6px;padding:5px;border-radius:14px;background:rgba(13,19,32,.9);backdrop-filter:blur(10px);border:1.5px solid rgba(45,212,191,.5);box-shadow:0 8px 24px rgba(0,0,0,.45);font-family:Outfit,system-ui,sans-serif;user-select:none}
-      .q4-ug-btn{border:none;border-radius:10px;padding:7px 13px;font:600 12.5px/1 Outfit,system-ui,sans-serif;color:#cbd5e1;background:transparent;cursor:pointer;transition:background .15s,color .15s}
-      .q4-ug-btn.on{background:linear-gradient(135deg,#2dd4bf,#0ea5e9);color:#06121f}
-      .q4-ug-btn.surf.on{background:linear-gradient(135deg,#fb923c,#f97316);color:#06121f}
+      #q4-ug-bar{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:46;display:none;align-items:center;gap:4px;padding:5px 6px;max-width:calc(100vw - 28px);overflow-x:auto;scrollbar-width:none;border-radius:14px;background:rgba(13,19,32,.92);backdrop-filter:blur(10px);border:1.5px solid rgba(148,163,184,.35);box-shadow:0 8px 24px rgba(0,0,0,.45);font-family:Outfit,system-ui,sans-serif;user-select:none}
+      #q4-ug-bar::-webkit-scrollbar{display:none}
+      .q4-ug-btn{flex:0 0 auto;border:none;border-radius:10px;padding:7px 12px;font:600 12.5px/1 Outfit,system-ui,sans-serif;color:#cbd5e1;background:transparent;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+      .q4-ug-btn:hover{background:rgba(255,255,255,.08);color:#fff}
+      .q4-ug-btn.m-all.on{background:linear-gradient(135deg,#fb923c,#f97316);color:#06121f}
+      .q4-ug-btn.m-nat.on{background:linear-gradient(135deg,#4ade80,#22c55e);color:#06121f}
+      .q4-ug-btn.m-rd.on{background:linear-gradient(135deg,#94a3b8,#cbd5e1);color:#06121f}
+      .q4-ug-btn.m-zn.on{background:linear-gradient(135deg,#facc15,#eab308);color:#06121f}
+      .q4-ug-btn.m-bld.on{background:linear-gradient(135deg,#fb7185,#f43f5e);color:#fff}
+      .q4-ug-btn.m-pwr.on{background:linear-gradient(135deg,#fde047,#f59e0b);color:#06121f}
+      .q4-ug-btn.m-rl.on{background:linear-gradient(135deg,#c084fc,#a855f7);color:#fff}
+      .q4-ug-btn.m-ug.on{background:linear-gradient(135deg,#2dd4bf,#0ea5e9);color:#06121f}
     `;
     document.head.appendChild(style);
 
     const bar = document.createElement('div');
     bar.id = 'q4-ug-bar';
-    bar.innerHTML = `
-      <button class="q4-ug-btn surf on" data-ug="0">Above Ground</button>
-      <button class="q4-ug-btn" data-ug="1">Underground Cables (U)</button>
-    `;
+    bar.innerHTML = DOZE_MODES.map(m =>
+      `<button class="q4-ug-btn ${m.cls}${m.id === 'all' ? ' on' : ''}" data-dm="${m.id}">${m.label}</button>`
+    ).join('');
     bar.addEventListener('click', (e) => {
       e.stopPropagation();
-      const btn = e.target.closest('[data-ug]');
+      const btn = e.target.closest('[data-dm]');
       if (!btn) return;
-      setUndergroundDoze(btn.dataset.ug === '1');
+      setDozeMode(btn.dataset.dm);
     });
     document.body.appendChild(bar);
 
     U.els = {
       bar,
-      surfBtn: bar.querySelector('[data-ug="0"]'),
-      ugBtn: bar.querySelector('[data-ug="1"]')
+      btns: Array.from(bar.querySelectorAll('[data-dm]'))
     };
 
     window.addEventListener('keydown', (e) => {
@@ -161,7 +177,7 @@
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       if (e.key.toLowerCase() === 'u') {
         e.preventDefault();
-        setUndergroundDoze(!window.__Q4_UNDERGROUND_DOZE);
+        setDozeMode(window.__Q4_DOZE_MODE === 'underground' ? 'all' : 'underground');
       }
     });
   }
@@ -172,8 +188,10 @@
     const show = !!(b && b.game && b.game.tool === 'bulldoze' && !window.__Q4_STREET_ACTIVE);
     U.els.bar.style.display = show ? 'flex' : 'none';
     if (show) {
-      U.els.surfBtn.classList.toggle('on', !window.__Q4_UNDERGROUND_DOZE);
-      U.els.ugBtn.classList.toggle('on', !!window.__Q4_UNDERGROUND_DOZE);
+      const cur = window.__Q4_DOZE_MODE || 'all';
+      for (const btn of U.els.btns) {
+        btn.classList.toggle('on', btn.dataset.dm === cur);
+      }
     }
   }
 
@@ -185,7 +203,8 @@
     const tool = b.game.tool || 'inspect';
     if (tool !== U.lastTool) {
       U.lastTool = tool;
-      if (tool !== 'bulldoze' && window.__Q4_UNDERGROUND_DOZE) {
+      if (tool !== 'bulldoze' && window.__Q4_DOZE_MODE !== 'all') {
+        window.__Q4_DOZE_MODE = 'all';
         window.__Q4_UNDERGROUND_DOZE = false;
       }
       updateToggleUI();
@@ -193,7 +212,7 @@
 
     const showCables = !window.__Q4_STREET_ACTIVE && (
       tool === 'ucable' ||
-      (tool === 'bulldoze' && window.__Q4_UNDERGROUND_DOZE) ||
+      (tool === 'bulldoze' && window.__Q4_DOZE_MODE === 'underground') ||
       b.game.world.overlay === 'power'
     );
 
@@ -202,7 +221,6 @@
       return;
     }
 
-    // Fast signature to detect any underground cable change (placement, bulldoze, undo, co-op diff)
     const S = b.game.city.S;
     let cnt = 0, hash = 0;
     for (let i = 0; i < S.pline.length; i++) {
